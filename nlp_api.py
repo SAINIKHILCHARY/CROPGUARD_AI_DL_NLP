@@ -65,6 +65,25 @@ DISEASE_SYMPTOMS = {
     "bacterial", "disease", "infected", "yellowing", "blast",
 }
 
+AGRI_KEYWORDS = {
+    "crop", "crops", "farm", "farmer", "farming", "agriculture", "agricultural",
+    "soil", "fertilizer", "urea", "dap", "mop", "potash", "npk", "irrigation",
+    "water", "drip", "sprinkler", "mandi", "market", "price", "msp", "yield",
+    "harvest", "sowing", "seed", "seeds", "nursery", "paddy", "rice", "cotton",
+    "chilli", "chili", "banana", "groundnut", "cauliflower", "radish", "maize",
+    "tomato", "potato", "leaf", "leaves", "pest", "pests", "insect", "weed",
+    "fungus", "fungal", "bacterial", "disease", "spot", "blight", "rust",
+    "mildew", "wilt", "rot", "curl", "yellowing", "blast", "scanner", "yolo",
+    "pjtau", "kharif", "rabi", "telangana", "karimnagar",
+}
+
+OFF_TOPIC_PATTERNS = [
+    r"\bc\+\+\b", r"\bpython\b", r"\bjava\b", r"\bjavascript\b", r"\bhtml\b",
+    r"\bcss\b", r"\bsql\b", r"\bprogramming\b", r"\bcode\b", r"\balgorithm\b",
+    r"\bmovie\b", r"\bsong\b", r"\bcricket\b", r"\bfootball\b", r"\bnews\b",
+    r"\bstock\b", r"\bcrypto\b", r"\bjoke\b", r"\bpoem\b",
+]
+
 SPECIFIC_DISEASE_GUIDANCE = {
     "brown spot": (
         "Rice Brown Spot (Bipolaris oryzae) Treatment & Prevention:\n"
@@ -222,7 +241,9 @@ def detect_crop(query: str) -> Optional[str]:
     return None
 
 
-def suggest_crop_detector(crop: Optional[str]) -> str:
+def suggest_crop_detector(crop: Optional[str]) -> Optional[str]:
+    if not crop:
+        return None
     if crop == "rice":
         return "rice"
     if crop == "cotton":
@@ -230,6 +251,41 @@ def suggest_crop_detector(crop: Optional[str]) -> str:
     if crop in {"banana", "cauliflower", "chilli", "groundnut", "radish"}:
         return "multicrop"
     return "plantdoc"
+
+
+def is_agriculture_query(query: str, detected_crop: Optional[str], category: str) -> bool:
+    q_lower = query.lower().strip()
+    words = set(re.findall(r"[a-z]+", q_lower))
+    if any(re.search(pat, q_lower) for pat in OFF_TOPIC_PATTERNS) and not detected_crop:
+        if not words.intersection(AGRI_KEYWORDS):
+            return False
+
+    if detected_crop or words.intersection(AGRI_KEYWORDS) or words.intersection(DISEASE_SYMPTOMS):
+        return True
+
+    if len(words) <= 5 and category != "Other / General":
+        return True
+
+    return False
+
+
+def compute_grounded_confidence(
+    is_agri: bool,
+    model_prob: float,
+    detected_crop: Optional[str],
+    matched_scan_conf: float,
+    retrieved_sources: List[Dict[str, str]],
+) -> float:
+    if not is_agri:
+        return 0.0
+
+    crop_bonus = 0.15 if detected_crop else 0.0
+    rag_bonus = min(0.15, 0.05 * len(retrieved_sources))
+    if matched_scan_conf > 0.0:
+        blended = (0.45 * model_prob) + (0.35 * matched_scan_conf) + crop_bonus + rag_bonus
+    else:
+        blended = (0.65 * model_prob) + crop_bonus + rag_bonus
+    return round(float(min(0.99, max(0.05, blended))), 4)
 
 
 def clean_advisory_text(text: str) -> str:
@@ -391,7 +447,7 @@ def retrieve_rag_context(
     return "\n\n".join(context_parts), sources
 
 
-app = FastAPI(title="CropGuard AI - NLP, RAG & History API", version="1.4")
+app = FastAPI(title="CropGuard AI - NLP, RAG & History API", version="1.5")
 
 app.add_middleware(
     CORSMiddleware,
@@ -449,38 +505,58 @@ def classify_and_chat(req: ChatRequest):
     past_chats = get_recent_chats(session_id=session_id, limit=6)
     past_scans = list_detection_records(session_id=session_id, limit=5)
 
-    # Build enriched context from current query + recent chat history + past searches/scans
-    context_snippets: List[str] = [req.query]
-    for item in past_chats:
-        if item.get("query"):
-            context_snippets.append(item["query"])
-    for term in (req.search_history or [])[-6:]:
-        if term:
-            context_snippets.append(term)
-    for scan in past_scans:
-        for det in scan.get("detections", []):
-            if det.get("disease_class"):
-                context_snippets.append(str(det["disease_class"]).replace("_", " "))
-
-    enriched_text = " ".join(context_snippets).replace("_", " ")
     q_tokens = set(re.findall(r"[a-z]+", req.query.lower().replace("_", " ")))
     q_vec = tfidf_vec.transform([preprocess_text(req.query)])
-    ctx_vec = tfidf_vec.transform([preprocess_text(enriched_text)])
 
     probs = intent_clf.predict_proba(q_vec)[0]
-    category = str(intent_clf.classes_[probs.argmax()])
-    confidence = round(float(probs.max()), 4)
+    raw_category = str(intent_clf.classes_[probs.argmax()])
+    raw_prob = round(float(probs.max()), 4)
+    raw_crop = detect_crop(req.query)
 
+    is_agri = is_agriculture_query(req.query, raw_crop, raw_category)
+
+    if not is_agri:
+        off_topic_reply = (
+            "I can only help with chat regarding agriculture—such as crop diseases, "
+            "soil and fertilizer guidance, irrigation, pests, or Telangana farming."
+        )
+        chat_entry = {
+            "id": str(uuid.uuid4()),
+            "session_id": session_id,
+            "timestamp": utc_now(),
+            "query": req.query,
+            "is_agricultural": False,
+            "detected_crop": None,
+            "predicted_category": "Off-Topic / Non-Agriculture",
+            "confidence": 0.0,
+            "relevant_section": None,
+            "suggested_yolo_model": None,
+            "context_scan_used": None,
+            "response": off_topic_reply,
+            "retrieved_sources": [],
+            "internal_debug": {
+                "raw_intent_category": raw_category,
+                "raw_intent_confidence": raw_prob,
+                "history_records_checked": len(past_chats) + len(past_scans),
+            },
+        }
+        append_chat_record(chat_entry)
+        return {
+            **chat_entry,
+            "history_context_used": 0,
+        }
+
+    category = raw_category
     if category == "Other / General" and q_tokens.intersection(DISEASE_SYMPTOMS):
         category = "Crop Disease"
 
     routed_section = section_router.get(category, DEFAULT_SECTIONS["Other / General"])
 
-    # Prefer crop in current query; fall back to most recent chat/scan crop if omitted
-    detected_crop = detect_crop(req.query)
+    # Prefer crop in current query; fall back to recent agricultural chat or scan crop if omitted
+    detected_crop = raw_crop
     if not detected_crop:
         for past in reversed(past_chats):
-            if past.get("detected_crop") and past["detected_crop"] != "general":
+            if past.get("is_agricultural", True) and past.get("detected_crop") and past["detected_crop"] != "general":
                 detected_crop = past["detected_crop"]
                 break
     if not detected_crop and past_scans:
@@ -488,8 +564,44 @@ def classify_and_chat(req: ChatRequest):
         if scan_crop in CROP_ALIASES:
             detected_crop = scan_crop
 
-    yolo_model = suggest_crop_detector(detected_crop)
+    matched_scan_label: Optional[str] = None
+    matched_scan_conf: float = 0.0
+    if past_scans and detected_crop:
+        top_scan = past_scans[0]
+        scan_crop = (top_scan.get("selected_crop") or "").lower()
+        det_names: List[str] = []
+        for det in top_scan.get("detections", []):
+            if det.get("disease_class"):
+                det_names.append(str(det["disease_class"]).replace("_", " "))
+            try:
+                matched_scan_conf = max(matched_scan_conf, float(det.get("confidence", 0.0)))
+            except (TypeError, ValueError):
+                pass
+        if scan_crop == detected_crop or any(detected_crop in d.lower() for d in det_names):
+            matched_scan_label = ", ".join(det_names) if det_names else scan_crop.capitalize()
+
+    context_snippets: List[str] = [req.query]
+    for item in past_chats:
+        if item.get("is_agricultural", True) and item.get("query"):
+            context_snippets.append(item["query"])
+    for term in (req.search_history or [])[-6:]:
+        if term:
+            context_snippets.append(term)
+    if matched_scan_label:
+        context_snippets.append(matched_scan_label)
+
+    enriched_text = " ".join(context_snippets).replace("_", " ")
+    ctx_vec = tfidf_vec.transform([preprocess_text(enriched_text)])
+
+    yolo_model = suggest_crop_detector(detected_crop) or "plantdoc"
     rag_context, retrieved_sources = retrieve_rag_context(req.query, detected_crop, k=3)
+    grounded_confidence = compute_grounded_confidence(
+        is_agri=True,
+        model_prob=raw_prob,
+        detected_crop=detected_crop,
+        matched_scan_conf=matched_scan_conf,
+        retrieved_sources=retrieved_sources,
+    )
 
     advisory = ""
     if rag_llm is not None and rag_context:
@@ -523,7 +635,6 @@ def classify_and_chat(req: ChatRequest):
 
         candidate_idx = np.where(mask.to_numpy())[0]
         if len(candidate_idx) > 0:
-            # Blend current query similarity (0.7) with historical chat/search context (0.3)
             q_sims = cosine_similarity(q_vec, kb_matrix[candidate_idx]).ravel()
             c_sims = cosine_similarity(ctx_vec, kb_matrix[candidate_idx]).ravel()
             blended_sims = 0.7 * q_sims + 0.3 * c_sims
@@ -546,19 +657,27 @@ def classify_and_chat(req: ChatRequest):
         "session_id": session_id,
         "timestamp": utc_now(),
         "query": req.query,
+        "is_agricultural": True,
         "detected_crop": detected_crop or "general",
         "predicted_category": category,
-        "confidence": confidence,
+        "confidence": grounded_confidence,
         "relevant_section": routed_section,
-        "suggested_yolo_model": yolo_model,
+        "suggested_yolo_model": yolo_model if detected_crop else None,
+        "context_scan_used": matched_scan_label,
         "response": advisory,
         "retrieved_sources": retrieved_sources,
+        "internal_debug": {
+            "raw_intent_category": raw_category,
+            "raw_intent_confidence": raw_prob,
+            "matched_scan_confidence": round(matched_scan_conf, 4) if matched_scan_conf else None,
+            "rag_sources_count": len(retrieved_sources),
+        },
     }
     append_chat_record(chat_entry)
 
     return {
         **chat_entry,
-        "history_context_used": len(past_chats) + len(past_scans),
+        "history_context_used": len(past_chats) + (1 if matched_scan_label else 0),
     }
 
 
