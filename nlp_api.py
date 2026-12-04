@@ -12,16 +12,15 @@ import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from langchain_community.vectorstores import FAISS
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_huggingface import HuggingFaceEmbeddings
 from pydantic import BaseModel
-from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 NLP_DIR = PROJECT_ROOT / "models_nlp"
+RAG_DOCS_DIR = PROJECT_ROOT / "rag_docs"
 VECTORSTORE_DIR = NLP_DIR / "vectorstore"
 STORE_DIR = PROJECT_ROOT / "runtime_store"
 STORE_DIR.mkdir(parents=True, exist_ok=True)
@@ -273,8 +272,13 @@ if KB_CSV.exists():
         kb_df["search_blob"] = (kb_df["query"] + " " + kb_df["response"]).str.lower()
         kb_matrix = tfidf_vec.transform(kb_df["query"].apply(preprocess_text))
 
+# Keep FAISS + HuggingFaceEmbeddings opt-in so 512 MiB Render instances stay within RAM
+USE_FAISS_RAG = os.getenv("USE_FAISS_RAG", "false").lower() in {"1", "true", "yes"}
 rag_vectorstore = None
-if VECTORSTORE_DIR.exists():
+if USE_FAISS_RAG and VECTORSTORE_DIR.exists():
+    from langchain_community.vectorstores import FAISS
+    from langchain_huggingface import HuggingFaceEmbeddings
+
     rag_embeddings = HuggingFaceEmbeddings(
         model_name="sentence-transformers/all-MiniLM-L6-v2",
         model_kwargs={"device": "cpu"},
@@ -285,6 +289,34 @@ if VECTORSTORE_DIR.exists():
         rag_embeddings,
         allow_dangerous_deserialization=True,
     )
+
+# Lightweight TF-IDF chunk index over rag_docs/*.txt for low-memory deployments
+rag_doc_records: List[Dict[str, str]] = []
+rag_doc_vectorizer: Optional[TfidfVectorizer] = None
+rag_doc_matrix = None
+
+if RAG_DOCS_DIR.exists():
+    for txt_path in sorted(RAG_DOCS_DIR.glob("*.txt")):
+        raw = txt_path.read_text(encoding="utf-8").strip()
+        if not raw:
+            continue
+        crop_guess = next(
+            (c for c in CROP_ALIASES if c in txt_path.stem.lower()),
+            "general",
+        )
+        for para in [p.strip() for p in raw.split("\n\n") if p.strip()]:
+            rag_doc_records.append(
+                {
+                    "source": txt_path.name,
+                    "crop": crop_guess,
+                    "text": para,
+                }
+            )
+    if rag_doc_records:
+        rag_doc_vectorizer = TfidfVectorizer(stop_words="english")
+        rag_doc_matrix = rag_doc_vectorizer.fit_transform(
+            [f"{r['crop']} {r['text']}" for r in rag_doc_records]
+        )
 
 gemini_api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
 rag_llm = (
@@ -308,34 +340,53 @@ RAG_PROMPT = ChatPromptTemplate.from_messages([
 def retrieve_rag_context(
     query: str, detected_crop: Optional[str], k: int = 3
 ) -> Tuple[str, List[Dict[str, str]]]:
-    if rag_vectorstore is None:
+    if rag_vectorstore is not None:
+        docs = []
+        if detected_crop:
+            try:
+                docs = rag_vectorstore.similarity_search(query, k=k, filter={"crop": detected_crop})
+            except Exception:
+                docs = []
+
+        if len(docs) < 2:
+            extra = rag_vectorstore.similarity_search(query, k=k)
+            seen = {d.page_content for d in docs}
+            for d in extra:
+                if d.page_content not in seen:
+                    docs.append(d)
+                    seen.add(d.page_content)
+                if len(docs) >= k:
+                    break
+
+        sources: List[Dict[str, str]] = []
+        context_parts: List[str] = []
+        for doc in docs[:k]:
+            src = str(doc.metadata.get("source", "knowledge_base"))
+            crop_meta = str(doc.metadata.get("crop", "general"))
+            snippet = " ".join(doc.page_content.split())[:220]
+            sources.append({"source": src, "crop": crop_meta, "snippet": snippet})
+            context_parts.append(f"[{src} | crop={crop_meta}]\n{doc.page_content}")
+
+        return "\n\n".join(context_parts), sources
+
+    if not rag_doc_records or rag_doc_vectorizer is None or rag_doc_matrix is None:
         return "", []
 
-    docs = []
+    q_tfidf = rag_doc_vectorizer.transform([f"{detected_crop or ''} {query}"])
+    sims = cosine_similarity(q_tfidf, rag_doc_matrix).ravel()
     if detected_crop:
-        try:
-            docs = rag_vectorstore.similarity_search(query, k=k, filter={"crop": detected_crop})
-        except Exception:
-            docs = []
+        for idx, rec in enumerate(rag_doc_records):
+            if rec["crop"] == detected_crop:
+                sims[idx] += 0.25
 
-    if len(docs) < 2:
-        extra = rag_vectorstore.similarity_search(query, k=k)
-        seen = {d.page_content for d in docs}
-        for d in extra:
-            if d.page_content not in seen:
-                docs.append(d)
-                seen.add(d.page_content)
-            if len(docs) >= k:
-                break
-
-    sources: List[Dict[str, str]] = []
-    context_parts: List[str] = []
-    for doc in docs[:k]:
-        src = str(doc.metadata.get("source", "knowledge_base"))
-        crop_meta = str(doc.metadata.get("crop", "general"))
-        snippet = " ".join(doc.page_content.split())[:220]
-        sources.append({"source": src, "crop": crop_meta, "snippet": snippet})
-        context_parts.append(f"[{src} | crop={crop_meta}]\n{doc.page_content}")
+    top_indices = np.argsort(sims)[::-1][:k]
+    sources = []
+    context_parts = []
+    for idx in top_indices:
+        rec = rag_doc_records[int(idx)]
+        snippet = " ".join(rec["text"].split())[:220]
+        sources.append({"source": rec["source"], "crop": rec["crop"], "snippet": snippet})
+        context_parts.append(f"[{rec['source']} | crop={rec['crop']}]\n{rec['text']}")
 
     return "\n\n".join(context_parts), sources
 
@@ -385,6 +436,7 @@ def health_check():
         "status": "online",
         "categories": list(intent_clf.classes_),
         "rag_vectorstore_loaded": rag_vectorstore is not None,
+        "rag_doc_chunks_loaded": len(rag_doc_records),
         "rag_llm_enabled": rag_llm is not None,
         "stored_chats": len(_read_jsonl(CHAT_LOG_PATH)),
         "stored_detections": len(_read_jsonl(DETECTION_LOG_PATH)),
