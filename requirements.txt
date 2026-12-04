@@ -12,3 +12,10 @@ opencv-python-headless
 torch
 torchvision
 ultralytics
+langchain
+langchain-community
+langchain-core
+langchain-text-splitters
+langchain-google-genai>=4.5.4
+faiss-cpu
+sentence-transformers

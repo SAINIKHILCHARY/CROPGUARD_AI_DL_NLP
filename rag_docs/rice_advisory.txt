@@ -1,0 +1,20 @@
+Crop: Rice (Paddy) - Telangana Agronomic & Leaf Disease Guide
+Model Routing: rice (best_RiceDisease_Clean.pt)
+
+1. Rice Brown Spot (Bipolaris oryzae)
+- Symptoms: Oval or circular dark brown spots with yellow halos on paddy leaves; severe cases cause leaf drying and poor grain filling.
+- Immediate Action: Stop nitrogen (urea) top-dressing immediately and drain excess stagnant water from the field.
+- Nutrient Correction: Brown Spot is closely linked to potassium (K) and zinc deficiency. Apply Muriate of Potash (MOP) during the vegetative or tillering stage and Zinc Sulphate (20 kg/acre) if deficient.
+- Chemical Control: Spray Mancozeb 75% WP (2.5 g/liter of water) or Propiconazole 25% EC (1 ml/liter) or Tricyclazole 75% WP (0.6 g/liter) at early symptom appearance; repeat after 10 to 14 days if needed.
+- Prevention: Use certified disease-free seeds treated with Pseudomonas fluorescens (10 g/kg seed) or Carbendazim + Mancozeb (2 g/kg seed), and destroy infected stubble after harvest.
+
+2. Rice Bacterial Leaf Blight (Xanthomonas oryzae)
+- Symptoms: Water-soaked yellow-orange stripes starting from leaf tips and margins, turning wavy and straw-colored.
+- Immediate Action: Drain standing water completely and halt all nitrogen fertilizer applications.
+- Nutrient & Water Management: Apply balanced Potash (MOP) to strengthen plant cell walls and maintain shallow, well-aerated irrigation.
+- Targeted Control: Fungicides are ineffective against bacterial blight. Spray Copper Hydroxide 77% WP (2 g/liter) or Copper Oxychloride 50% WP (2.5 g/liter) on early-infected patches as advised by local PJTAU extension officers.
+- Prevention: Avoid clipping seedling tips during transplanting and keep field bunds free of weed hosts.
+
+3. Rice Leaf Blast (Pyricularia oryzae)
+- Symptoms: Spindle-shaped or diamond-shaped spots with grey-white centers and reddish-brown borders on leaves.
+- Treatment: Drain field water, avoid excess urea, and spray Tricyclazole 75% WP (0.6 g/liter) or Isoprothiolane 40% EC (1.5 ml/liter).

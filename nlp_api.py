@@ -1,22 +1,28 @@
 import json
+import os
 import re
 import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import joblib
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from langchain_community.vectorstores import FAISS
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_huggingface import HuggingFaceEmbeddings
 from pydantic import BaseModel
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 from sklearn.metrics.pairwise import cosine_similarity
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 NLP_DIR = PROJECT_ROOT / "models_nlp"
+VECTORSTORE_DIR = NLP_DIR / "vectorstore"
 STORE_DIR = PROJECT_ROOT / "runtime_store"
 STORE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -58,6 +64,86 @@ DISEASE_SYMPTOMS = {
     "spot", "spots", "blight", "rust", "mildew", "wilt", "rot",
     "curl", "lesion", "lesions", "mosaic", "fungus", "fungal",
     "bacterial", "disease", "infected", "yellowing", "blast",
+}
+
+SPECIFIC_DISEASE_GUIDANCE = {
+    "brown spot": (
+        "Rice Brown Spot (Bipolaris oryzae) Treatment & Prevention:\n"
+        "• Immediate Action: Pause nitrogen (urea) top-dressing and drain excess stagnant water.\n"
+        "• Nutrient Correction: Brown Spot is strongly linked to potassium deficiency—apply Muriate of Potash (MOP) if the crop is in the vegetative or tillering stage.\n"
+        "• Targeted Fungicide: Spray Mancozeb 75% WP (2.5 g/L of water) or Propiconazole 25% EC (1 ml/L) at early symptom onset; repeat after 10–14 days if needed.\n"
+        "• Prevention: Use certified seed treated with Pseudomonas fluorescens (10 g/kg) or Carbendazim + Mancozeb (2 g/kg) next season, and destroy infected stubble."
+    ),
+    "bacterial leaf blight": (
+        "Rice Bacterial Leaf Blight Treatment & Prevention:\n"
+        "• Immediate Action: Drain standing water from the field immediately and stop nitrogen fertilizer application.\n"
+        "• Nutrient Correction: Apply potash (MOP) to strengthen leaf tissue resistance.\n"
+        "• Targeted Control: Avoid fungal sprays (ineffective against bacteria). Apply Copper Hydroxide 77% WP (2 g/L) or Copper Oxychloride 50% WP (2.5 g/L) on early-infected patches.\n"
+        "• Prevention: Avoid clipping seedling tips during transplanting and keep field bunds free of weed hosts."
+    ),
+    "leaf spot": (
+        "Leaf Spot Treatment & Prevention:\n"
+        "• Immediate Action: Prune and destroy heavily spotted lower leaves to reduce spore spread and avoid overhead irrigation.\n"
+        "• Targeted Treatment: Spray Mancozeb 75% WP (2.5 g/L of water) or Carbendazim 50% WP (1 g/L) for fungal spots; if water-soaked bacterial lesions appear, use Copper Oxychloride 50% WP (2.5–3 g/L).\n"
+        "• Prevention: Maintain proper plant spacing for airflow, use disease-free seeds, and follow crop rotation."
+    ),
+    "downy mildew": (
+        "Downy Mildew Treatment & Prevention:\n"
+        "• Immediate Action: Remove infected outer leaves and avoid late-evening overhead watering.\n"
+        "• Targeted Fungicide: Spray Metalaxyl 8% + Mancozeb 64% WP (2 g/L of water) or Cymoxanil + Mancozeb at early yellowing.\n"
+        "• Prevention: Ensure well-drained raised beds and follow a 2–3 year non-host crop rotation."
+    ),
+    "early rust": (
+        "Rust Disease Treatment & Prevention:\n"
+        "• Immediate Action: Inspect lower leaves early for orange-brown pustules and avoid excessive nitrogen.\n"
+        "• Targeted Fungicide: Spray Hexaconazole 5% EC (2 ml/L of water), Propiconazole 25% EC (1 ml/L), or Chlorothalonil 75% WP (2 g/L).\n"
+        "• Prevention: Remove volunteer plants after harvest and rotate with cereal crops."
+    ),
+}
+
+CROP_DISEASE_ADVISORIES = {
+    "rice": (
+        "Your Rice symptoms indicate a possible leaf disease (such as Brown Spot or Leaf Blight).\n"
+        "• Immediate Action: Pause urea/nitrogen top-dressing, drain stagnant water, and apply balanced Muriate of Potash (MOP) if soil potassium is low.\n"
+        "• Scanner Confirmation: Upload a clear close-up photo of the affected leaf to the 'rice' YOLOv8 scanner to distinguish fungal Brown Spot (treat with Mancozeb 2.5 g/L or Propiconazole 1 ml/L) from Bacterial Leaf Blight (manage water & copper bactericide).\n"
+        "• Prevention: Treat seeds with Pseudomonas fluorescens (10 g/kg) or Carbendazim (2 g/kg) before sowing."
+    ),
+    "cotton": (
+        "Your Cotton symptoms indicate a possible leaf disease (such as Bacterial Blight or Alternaria Leaf Spot).\n"
+        "• Immediate Action: Remove severely infected lower leaves and avoid overhead irrigation.\n"
+        "• Scanner Confirmation: Upload a leaf photo to the 'cotton' YOLOv8 scanner. For fungal spots, spray Mancozeb 75% WP (2.5 g/L); for Bacterial Blight, spray Copper Oxychloride 50% WP (3 g/L).\n"
+        "• Prevention: Practice crop rotation, destroy post-harvest cotton stalks, and maintain balanced NPK nutrition."
+    ),
+    "chilli": (
+        "Your Chilli symptoms indicate a possible leaf disease (such as Cercospora Leaf Spot or Leaf Curl).\n"
+        "• Immediate Action: Remove severely affected leaves/plants early and control whiteflies or thrips using yellow/blue sticky traps.\n"
+        "• Scanner Confirmation: Upload a close-up leaf photo to the 'multicrop' YOLOv8 scanner. For fungal spots, spray Mancozeb (2.5 g/L) or Copper Oxychloride (2.5 g/L).\n"
+        "• Prevention: Use virus-free seedlings and keep field borders weed-free."
+    ),
+    "banana": (
+        "Your Banana symptoms indicate a possible leaf disease (such as Sigatoka or Cordana Leaf Spot).\n"
+        "• Immediate Action: Prune and destroy heavily yellowed/spotted older leaves to reduce spore load.\n"
+        "• Scanner Confirmation: Upload a close-up leaf photo to the 'multicrop' YOLOv8 scanner. Spray Propiconazole 25% EC (1 ml/L) or Mancozeb 75% WP (2.5 g/L) with a sticker/wetting agent.\n"
+        "• Prevention: Ensure good field drainage, proper spacing, and adequate potassium fertilization."
+    ),
+    "cauliflower": (
+        "Your Cauliflower symptoms indicate a possible leaf disease (such as Alternaria Leaf Spot or Downy Mildew).\n"
+        "• Immediate Action: Remove infected outer leaves and avoid overhead watering late in the day.\n"
+        "• Scanner Confirmation: Upload a close-up leaf photo to the 'multicrop' YOLOv8 scanner. Spray Mancozeb 75% WP (2 g/L) or Metalaxyl + Mancozeb (2 g/L).\n"
+        "• Prevention: Follow a 2–3 year non-brassica crop rotation and use treated seeds."
+    ),
+    "groundnut": (
+        "Your Groundnut symptoms indicate a possible leaf disease (such as Tikka Leaf Spot or Rust).\n"
+        "• Immediate Action: Monitor lower canopy leaves at 30–35 days after sowing.\n"
+        "• Scanner Confirmation: Upload a close-up leaf photo to the 'multicrop' YOLOv8 scanner. Spray Chlorothalonil 75% WP (2 g/L) or Hexaconazole 5% EC (2 ml/L).\n"
+        "• Prevention: Remove volunteer groundnut plants and rotate with cereals."
+    ),
+    "radish": (
+        "Your Radish symptoms indicate a possible leaf disease (such as Alternaria Blight or White Rust).\n"
+        "• Immediate Action: Thin dense rows to improve airflow and reduce leaf wetness.\n"
+        "• Scanner Confirmation: Upload a close-up leaf photo to the 'multicrop' YOLOv8 scanner. Spray Mancozeb 75% WP (2 g/L) respecting pre-harvest intervals.\n"
+        "• Prevention: Sow clean seed on well-drained beds and rotate crops."
+    ),
 }
 
 
@@ -152,6 +238,23 @@ def clean_advisory_text(text: str) -> str:
     return cleaned.replace("[XXX]", "Farmer").strip()
 
 
+def build_disease_advisory(query: str, detected_crop: Optional[str], yolo_model: str) -> str:
+    q_norm = query.lower().replace("_", " ")
+    for disease_key, guidance in SPECIFIC_DISEASE_GUIDANCE.items():
+        if disease_key in q_norm:
+            return guidance
+
+    if detected_crop and detected_crop in CROP_DISEASE_ADVISORIES:
+        return CROP_DISEASE_ADVISORIES[detected_crop]
+
+    crop_label = detected_crop.capitalize() if detected_crop else "crop"
+    return (
+        f"Your {crop_label} symptoms indicate a possible leaf disease (such as Brown Spot or Leaf Blight). "
+        f"Upload a clear close-up photo of the affected leaf to the '{yolo_model}' YOLOv8 scanner for exact "
+        "diagnosis and targeted fungicide/nutrient treatment."
+    )
+
+
 tfidf_vec = joblib.load(NLP_DIR / "tfidf_vectorizer.pkl")
 intent_clf = joblib.load(NLP_DIR / "farmerchat_intent_classifier.pkl")
 router_path = NLP_DIR / "cropguard_section_router.pkl"
@@ -170,7 +273,74 @@ if KB_CSV.exists():
         kb_df["search_blob"] = (kb_df["query"] + " " + kb_df["response"]).str.lower()
         kb_matrix = tfidf_vec.transform(kb_df["query"].apply(preprocess_text))
 
-app = FastAPI(title="CropGuard AI - NLP, History & Learning API", version="1.3")
+rag_vectorstore = None
+if VECTORSTORE_DIR.exists():
+    rag_embeddings = HuggingFaceEmbeddings(
+        model_name="sentence-transformers/all-MiniLM-L6-v2",
+        model_kwargs={"device": "cpu"},
+        encode_kwargs={"normalize_embeddings": True},
+    )
+    rag_vectorstore = FAISS.load_local(
+        str(VECTORSTORE_DIR),
+        rag_embeddings,
+        allow_dangerous_deserialization=True,
+    )
+
+gemini_api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+rag_llm = (
+    ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.2, api_key=gemini_api_key)
+    if gemini_api_key
+    else None
+)
+
+RAG_PROMPT = ChatPromptTemplate.from_messages([
+    (
+        "system",
+        "You are CropGuard Agri-Advisor for Telangana farmers. "
+        "Use the retrieved agronomic context below to provide clear, practical, structured guidance. "
+        "Remind the farmer to verify exact leaf symptoms with the '{yolo_model}' YOLOv8 scanner or local PJTAU extension guidance when helpful.\n\n"
+        "Retrieved Context:\n{context}",
+    ),
+    ("human", "Crop: {crop} | Category: {category}\nQuestion: {query}"),
+])
+
+
+def retrieve_rag_context(
+    query: str, detected_crop: Optional[str], k: int = 3
+) -> Tuple[str, List[Dict[str, str]]]:
+    if rag_vectorstore is None:
+        return "", []
+
+    docs = []
+    if detected_crop:
+        try:
+            docs = rag_vectorstore.similarity_search(query, k=k, filter={"crop": detected_crop})
+        except Exception:
+            docs = []
+
+    if len(docs) < 2:
+        extra = rag_vectorstore.similarity_search(query, k=k)
+        seen = {d.page_content for d in docs}
+        for d in extra:
+            if d.page_content not in seen:
+                docs.append(d)
+                seen.add(d.page_content)
+            if len(docs) >= k:
+                break
+
+    sources: List[Dict[str, str]] = []
+    context_parts: List[str] = []
+    for doc in docs[:k]:
+        src = str(doc.metadata.get("source", "knowledge_base"))
+        crop_meta = str(doc.metadata.get("crop", "general"))
+        snippet = " ".join(doc.page_content.split())[:220]
+        sources.append({"source": src, "crop": crop_meta, "snippet": snippet})
+        context_parts.append(f"[{src} | crop={crop_meta}]\n{doc.page_content}")
+
+    return "\n\n".join(context_parts), sources
+
+
+app = FastAPI(title="CropGuard AI - NLP, RAG & History API", version="1.4")
 
 app.add_middleware(
     CORSMiddleware,
@@ -214,6 +384,8 @@ def health_check():
         "service": "nlp_api",
         "status": "online",
         "categories": list(intent_clf.classes_),
+        "rag_vectorstore_loaded": rag_vectorstore is not None,
+        "rag_llm_enabled": rag_llm is not None,
         "stored_chats": len(_read_jsonl(CHAT_LOG_PATH)),
         "stored_detections": len(_read_jsonl(DETECTION_LOG_PATH)),
     }
@@ -265,9 +437,26 @@ def classify_and_chat(req: ChatRequest):
             detected_crop = scan_crop
 
     yolo_model = suggest_crop_detector(detected_crop)
+    rag_context, retrieved_sources = retrieve_rag_context(req.query, detected_crop, k=3)
 
     advisory = ""
-    if kb_df is not None and kb_matrix is not None:
+    if rag_llm is not None and rag_context:
+        try:
+            chain = RAG_PROMPT | rag_llm
+            ai_msg = chain.invoke(
+                {
+                    "context": rag_context,
+                    "crop": detected_crop or "general",
+                    "category": category,
+                    "query": req.query,
+                    "yolo_model": yolo_model,
+                }
+            )
+            advisory = str(ai_msg.content).strip()
+        except Exception:
+            advisory = ""
+
+    if not advisory and kb_df is not None and kb_matrix is not None:
         mask = pd.Series(True, index=kb_df.index)
         if detected_crop:
             aliases = CROP_ALIASES[detected_crop]
@@ -291,14 +480,10 @@ def classify_and_chat(req: ChatRequest):
                 advisory = clean_advisory_text(str(kb_df.loc[candidate_idx[best_local], "response"]))
 
     if not advisory:
-        crop_label = detected_crop.capitalize() if detected_crop else "crop"
         if category == "Crop Disease":
-            advisory = (
-                f"Your {crop_label} symptoms indicate a possible leaf disease (such as Brown Spot or Leaf Blight). "
-                f"Upload a clear close-up photo of the affected leaf to the '{yolo_model}' YOLOv8 scanner for exact "
-                "diagnosis and targeted fungicide/nutrient treatment."
-            )
+            advisory = build_disease_advisory(req.query, detected_crop, yolo_model)
         else:
+            crop_label = detected_crop.capitalize() if detected_crop else "crop"
             advisory = (
                 f"Routed to {routed_section} for {crop_label}. "
                 "Provide crop variety, growth stage, or upload a leaf image for tailored guidance."
@@ -315,6 +500,7 @@ def classify_and_chat(req: ChatRequest):
         "relevant_section": routed_section,
         "suggested_yolo_model": yolo_model,
         "response": advisory,
+        "retrieved_sources": retrieved_sources,
     }
     append_chat_record(chat_entry)
 

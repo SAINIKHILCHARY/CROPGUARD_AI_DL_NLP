@@ -1,0 +1,12 @@
+Crop: Radish - Telangana Agronomic & Leaf Disease Guide
+Model Routing: multicrop (best_MultiCrop_Clean.pt)
+
+1. Radish Alternaria Leaf Blight
+- Symptoms: Small yellowish-brown spots turning dark brown/black with concentric rings, causing premature yellowing and leaf death.
+- Immediate Action: Thin overcrowded rows to improve airflow and avoid excessive leaf wetness.
+- Chemical Control: Spray Mancozeb 75% WP (2 g/liter of water) early in the crop cycle, strictly observing pre-harvest intervals before pulling roots.
+- Prevention: Sow clean certified seed on well-drained raised beds and rotate away from cruciferous crops.
+
+2. Radish White Rust (Albugo candida)
+- Symptoms: Raised white shiny blister-like pustules on the underside of leaves with pale yellow patches on the upper surface.
+- Chemical Control: Remove heavily infected leaves, keep plots weed-free, and spray Metalaxyl 8% + Mancozeb 64% WP (2 g/liter) if detected early.

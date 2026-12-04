@@ -1,0 +1,14 @@
+Crop: Chilli (and Bell Pepper) - Telangana Agronomic & Leaf Disease Guide
+Model Routing: multicrop (best_MultiCrop_Clean.pt)
+
+1. Chilli Cercospora Leaf Spot / Frog-Eye Leaf Spot
+- Symptoms: Circular spots with light grey centers and dark brown borders on leaves, leading to yellowing and defoliation.
+- Immediate Action: Collect and destroy fallen infected leaves and avoid late-evening overhead watering.
+- Chemical Control: Spray Mancozeb 75% WP (2.5 g/liter of water) or Carbendazim 12% + Mancozeb 63% WP (2 g/liter) at 10 to 12 day intervals.
+- Prevention: Treat seeds with Thiram or Carbendazim (2 g/kg) and rotate chilli with cereals or pulses.
+
+2. Chilli Leaf Curl Virus Complex (Whitefly / Thrips Vector)
+- Symptoms: Upward or downward curling, puckering, thickening of leaf veins, stunted plant growth, and flower drop.
+- Immediate Action: Uproot and bury severely infected plants early to prevent virus spread across the plot.
+- Vector Control: Install yellow and blue sticky traps (10 to 12 per acre). Spray Neem Oil 1500 ppm (3 ml/liter) or recommended systemic insecticides against whiteflies and thrips.
+- Prevention: Raise seedlings under insect-proof net houses and keep field borders free of weed hosts.

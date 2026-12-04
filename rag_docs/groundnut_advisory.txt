@@ -1,0 +1,12 @@
+Crop: Groundnut (Peanut) - Telangana Agronomic & Leaf Disease Guide
+Model Routing: multicrop (best_MultiCrop_Clean.pt)
+
+1. Groundnut Early & Late Tikka Leaf Spot (Cercospora spp.)
+- Symptoms: Dark brown to black circular spots surrounded by yellow halos (Early Leaf Spot) or darker spots without prominent halos on the lower surface (Late Leaf Spot), causing heavy defoliation.
+- Immediate Action: Inspect lower canopy leaves starting 30 to 35 days after sowing.
+- Chemical Control: Spray Chlorothalonil 75% WP (2 g/liter of water) or Hexaconazole 5% EC (2 ml/liter) or Carbendazim + Mancozeb (2 g/liter).
+- Prevention: Remove volunteer groundnut plants, deep-plough crop residues, and rotate with sorghum, maize, or pearl millet.
+
+2. Groundnut Rust (Puccinia arachidis)
+- Symptoms: Orange-red powdery pustules on the lower leaf surface; leaves turn brown, curl, and dry prematurely while staying attached to stems.
+- Chemical Control: Spray Hexaconazole 5% EC (2 ml/liter) or Propiconazole 25% EC (1 ml/liter) or Mancozeb 75% WP (2.5 g/liter) as soon as pustules appear.

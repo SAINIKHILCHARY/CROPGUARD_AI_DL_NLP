@@ -1,0 +1,14 @@
+Crop: Cotton - Telangana Agronomic & Leaf Disease Guide
+Model Routing: cotton (best_CottonDisease_Clean.pt)
+
+1. Cotton Bacterial Blight / Angular Leaf Spot (Xanthomonas citri pv. malvacearum)
+- Symptoms: Water-soaked, angular dark green lesions bounded by leaf veins that turn dark brown to black and cause premature leaf drop.
+- Immediate Action: Remove severely infected lower leaves and avoid overhead sprinkler irrigation.
+- Chemical Control: Spray Copper Oxychloride 50% WP (2.5 to 3 g/liter of water) at 15-day intervals upon early detection.
+- Prevention: Use acid-delinted, certified seeds, destroy post-harvest cotton stalks, and practice non-host crop rotation.
+
+2. Cotton Alternaria Leaf Spot & Grey Mildew
+- Symptoms: Brown circular spots with concentric rings (Alternaria) or angular pale translucent patches with white powdery growth underneath (Grey Mildew).
+- Immediate Action: Maintain proper plant spacing for canopy airflow and avoid waterlogging in black cotton soils.
+- Chemical Control: Spray Mancozeb 75% WP (2.5 g/liter) or Propiconazole 25% EC (1 ml/liter) or Azoxystrobin 23% SC (1 ml/liter).
+- Nutrient Management: Apply foliar spray of 1% Magnesium Sulphate + 1% Urea or Potassium Nitrate (13:0:45) at 10 g/liter during boll development to prevent leaf reddening.
